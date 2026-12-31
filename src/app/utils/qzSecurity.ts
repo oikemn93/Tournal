@@ -32,7 +32,7 @@ export function configureQzSecurity(qz: { security: QzSecurity }, sign: (message
   qz.security.setSignatureAlgorithm("SHA512");
   qz.security.setSignaturePromise(message => (resolve, reject) => {
     Promise.resolve().then(() => sign(message)).then(signature => {
-      if (!signature.trim()) throw new Error("Signature QZ indisponible. Verifiez la configuration de signature serveur.");
+      if (!signature.trim()) throw new Error("Signature QZ indisponible. Vérifiez la configuration de signature serveur.");
       resolve(signature);
     }).catch(reject);
   });
