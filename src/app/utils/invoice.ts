@@ -439,8 +439,8 @@ export function silentPrint(html: string) {
 export const PA: {
   status: "idle"|"loading"|"connected"|"disconnected";
   qz: any; printers: string[]; printer: string; lastError: string|null;
-  listeners: Set<()=>void>;
-} = { status:"idle", qz:null, printers:[], printer:"", lastError:null, listeners: new Set() };
+  unreachable: boolean; listeners: Set<()=>void>;
+} = { status:"idle", qz:null, printers:[], printer:"", lastError:null, unreachable:false, listeners: new Set() };
 
 export function onPAChange(cb: ()=>void) { PA.listeners.add(cb); return () => { PA.listeners.delete(cb); }; }
 export function notifyPA() { PA.listeners.forEach(cb=>cb()); }
@@ -460,9 +460,41 @@ function qzErrorMessage(error: unknown) {
   return message.slice(0, 240);
 }
 
-export async function connectQZ(savedPrinter?: string): Promise<void> {
-  if (PA.status === "loading" || PA.status === "connected") return;
-  PA.status = "loading"; PA.lastError = null; notifyPA();
+// The printer belongs to the workstation, so its choice stays in this browser.
+const QZ_STATION_KEY = "tournal.qz.enabled";
+
+export function savedPrinter(boutiqueId: string): string {
+  try { return localStorage.getItem(`tournal.printer.${boutiqueId}`) ?? ""; } catch { return ""; }
+}
+
+export function selectQzPrinter(boutiqueId: string, name: string) {
+  PA.printer = name;
+  try { localStorage.setItem(`tournal.printer.${boutiqueId}`, name); } catch {}
+  notifyPA();
+}
+
+// QZ Tray only exists on computers. iPadOS reports itself as a Mac with a touch screen.
+function isPhoneOrTablet() {
+  const { userAgent = "", maxTouchPoints = 0 } = navigator;
+  return /Android|iPhone|iPad|iPod/i.test(userAgent) || (/Macintosh/i.test(userAgent) && maxTouchPoints > 1);
+}
+
+function usesQz(boutiqueId: string) {
+  if (isPhoneOrTablet()) return false;
+  try { return localStorage.getItem(QZ_STATION_KEY) === "1" || !!savedPrinter(boutiqueId); } catch { return false; }
+}
+
+let connecting: Promise<void> | null = null;
+
+export function connectQZ(preferredPrinter?: string): Promise<void> {
+  if (PA.status === "connected") return Promise.resolve();
+  // Callers arriving during a connection wait for it instead of failing.
+  connecting ??= openQZ(preferredPrinter).finally(() => { connecting = null; });
+  return connecting;
+}
+
+async function openQZ(preferredPrinter?: string): Promise<void> {
+  PA.status = "loading"; PA.lastError = null; PA.unreachable = false; notifyPA();
   try {
     if (!(window as any).qz) {
       await new Promise<void>((resolve, reject) => {
@@ -471,7 +503,7 @@ export async function connectQZ(savedPrinter?: string): Promise<void> {
         s.onload = ()=>resolve();
         s.onerror = ()=>reject(new Error("load failed"));
         document.head.appendChild(s);
-      });
+      }).catch(error => { PA.unreachable = true; throw error; });
     }
     const qz = (window as any).qz;
     if (!qz) throw new Error("qz unavailable");
@@ -484,24 +516,70 @@ export async function connectQZ(savedPrinter?: string): Promise<void> {
         // content even when QZ Tray is correctly installed.
         port:{ secure:[8181,8282,8383,8484] },
         usingSecure: true, keepAlive: 60, retries: 2,
+      }).catch((error: unknown) => {
+        // "Block" in the QZ Tray dialog is an answer, not an outage.
+        PA.unreachable = !/blocked|denied/i.test(error instanceof Error ? error.message : String(error));
+        throw error;
       });
     }
-    PA.qz = qz; PA.status = "connected";
     qz.websocket.setClosedCallbacks(()=>{
-      PA.status="disconnected"; PA.qz=null; PA.printers=[];
+      PA.status="disconnected"; PA.qz=null; PA.printers=[]; PA.unreachable = true;
       PA.lastError = "La connexion à QZ Tray a été fermée.";
       notifyPA();
     });
     const found = await qz.printers.find();
     PA.printers = Array.isArray(found) ? found : (found ? [found] : []);
-    if (savedPrinter && PA.printers.includes(savedPrinter)) PA.printer = savedPrinter;
+    if (preferredPrinter && PA.printers.includes(preferredPrinter)) PA.printer = preferredPrinter;
     else if (!PA.printer && PA.printers.length > 0) PA.printer = PA.printers[0];
+    // Ready only once the printers are known, so a print never starts without one.
+    PA.qz = qz; PA.status = "connected";
+    try { localStorage.setItem(QZ_STATION_KEY, "1"); } catch {}
     notifyPA();
   } catch (error) {
     PA.status = "disconnected"; PA.qz = null; PA.printers = [];
     PA.lastError = qzErrorMessage(error);
     notifyPA();
   }
+}
+
+const QZ_RETRY_SECONDS = [3, 10, 30, 60, 60, 60];
+
+/**
+ * Keeps QZ Tray connected on a workstation that already uses it: after a page
+ * refresh, a browser restart, or QZ Tray itself restarting. Only an unreachable
+ * QZ Tray is retried; a request the user refused is never asked again.
+ */
+export function keepQzConnected(boutiqueId: string): () => void {
+  if (!usesQz(boutiqueId)) {
+    // A first manual connection turns this workstation on without a reload.
+    let stop = () => {};
+    const unsubscribe = onPAChange(() => {
+      if (PA.status !== "connected") return;
+      unsubscribe();
+      if (usesQz(boutiqueId)) stop = keepQzConnected(boutiqueId);
+    });
+    return () => { unsubscribe(); stop(); };
+  }
+  let attempt = 0;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const cancel = () => { if (timer) clearTimeout(timer); timer = null; };
+  const connect = () => { cancel(); void connectQZ(savedPrinter(boutiqueId) || undefined); };
+  const unsubscribe = onPAChange(() => {
+    if (PA.status === "connected") { attempt = 0; cancel(); return; }
+    if (PA.status !== "disconnected" || !PA.unreachable || timer || attempt >= QZ_RETRY_SECONDS.length) return;
+    timer = setTimeout(connect, QZ_RETRY_SECONDS[attempt++] * 1000);
+  });
+  // Coming back to the page restarts the attempts once they are exhausted.
+  const onVisible = () => {
+    if (document.visibilityState !== "visible" || PA.status !== "disconnected" || !PA.unreachable) return;
+    attempt = 0; connect();
+  };
+  document.addEventListener("visibilitychange", onVisible);
+  const preferred = savedPrinter(boutiqueId);
+  if (PA.status === "connected") {
+    if (PA.printers.includes(preferred)) { PA.printer = preferred; notifyPA(); }
+  } else connect();
+  return () => { cancel(); unsubscribe(); document.removeEventListener("visibilitychange", onVisible); };
 }
 
 export async function agentPrint(
@@ -671,12 +749,6 @@ ${lines.map(l => `
   return html;
 }
 
-// QZ Tray only exists on computers. iPadOS reports itself as a Mac with a touch screen.
-function isPhoneOrTablet() {
-  const { userAgent = "", maxTouchPoints = 0 } = navigator;
-  return /Android|iPhone|iPad|iPod/i.test(userAgent) || (/Macintosh/i.test(userAgent) && maxTouchPoints > 1);
-}
-
 export async function printReceipt(
   inv: Invoice,
   boutique: Boutique,
@@ -688,14 +760,11 @@ export async function printReceipt(
     silentPrint(html);
     return "fallback";
   }
-  // QZ Tray is only auto-connected from the POS screen, so a duplicate requested
-  // straight from the invoices has to open the connection itself.
-  let savedPrinter = boutique.printerName;
-  try { savedPrinter = localStorage.getItem(`tournal.printer.${boutique.id}`) || savedPrinter; } catch {}
-  if (PA.status !== "connected") await connectQZ(savedPrinter);
+  const preferred = savedPrinter(boutique.id);
+  if (PA.status !== "connected") await connectQZ(preferred || undefined);
   // On a computer, receipt duplicates must never open the browser print dialog.
   // Keep the browser fallback disabled here without changing other print flows.
-  const printer = savedPrinter && PA.printers.includes(savedPrinter) ? savedPrinter : undefined;
+  const printer = PA.printers.includes(preferred) ? preferred : undefined;
   return agentPrint(html, printer, false);
 }
 
