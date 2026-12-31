@@ -90,8 +90,9 @@ export function ClientsView({ boutique, allBoutiques, platformUsers, currentUser
   const [nom,setNom]=useState(""); const [dialCode,setDialCode]=useState("+221"); const [tel,setTel]=useState(""); const [ville,setVille]=useState(""); const [type,setType]=useState<ClientType>("B2C");
   const [adresse,setAdresse]=useState(""); const [email,setEmail]=useState(""); const [contact,setContact]=useState("");
   const marginAssignment = currentUser.assignments.find(assignment => assignment.boutiqueId === boutique.id);
-  const canSeeMargin = currentUser.isSuperAdmin || !!marginAssignment?.droits?.marges;
-  const canReturn = currentUser.isSuperAdmin || !!marginAssignment?.droits?.remboursement;
+  const hasFullAccess = currentUser.isSuperAdmin || marginAssignment?.role === "Propriétaire";
+  const canSeeMargin = hasFullAccess || !!marginAssignment?.droits?.marges;
+  const canReturn = hasFullAccess || !!marginAssignment?.droits?.remboursement;
   useEffect(() => {
     let cancelled = false;
     if (!viewedInvoice || !canSeeMargin || viewedInvoice.type.toLowerCase() === "retour" || viewedInvoice.status === "annulée" || invoicePaidAmount(viewedInvoice) <= 0) {

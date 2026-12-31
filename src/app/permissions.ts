@@ -17,3 +17,25 @@ export const ROLE_PRESETS: Record<string, Record<Permission, boolean>> = {
   "Livreur":  { dashboard:false, stock:false, fournisseurs:false, clients:false, factures:true, remboursement:false, charges:false, compta:false, vente:false, inventaire:false, marges:false, encaissement_vente:false, annulation_commande:false, transferts:false, decaissement:false },
   "Autre":    { dashboard:false, stock:false, fournisseurs:false, clients:false, factures:false, remboursement:false, charges:false, compta:false, vente:false, inventaire:false, marges:false, encaissement_vente:false, annulation_commande:false, transferts:false, decaissement:false },
 };
+
+// The database only knows owner / manager / employee. The profile chosen by the
+// owner travels beside the rights under this key and never grants anything.
+export const PROFILE_KEY = "_display_role";
+const MANAGER_PROFILES = ["Gérant", "Manager"];
+const EMPLOYEE_PROFILES = ["Vendeur", "Vendeuse", "Caissier", "Livreur", "Autre"];
+
+export function profileLabel(role: string, droits?: Record<string, unknown> | null): string {
+  if (role === "owner") return "Propriétaire";
+  const saved = String(droits?.[PROFILE_KEY] ?? "");
+  if (role === "manager") return MANAGER_PROFILES.includes(saved) ? saved : "Manager";
+  return EMPLOYEE_PROFILES.includes(saved) ? saved : "Vendeur";
+}
+
+export function rightsOnly(droits?: Record<string, unknown> | null): Record<Permission, boolean> {
+  const { [PROFILE_KEY]: _profile, ...rights } = droits ?? {};
+  return rights as Record<Permission, boolean>;
+}
+
+export function rightsWithProfile(droits: Record<string, boolean>, profile: string): Record<string, boolean | string> {
+  return { ...droits, [PROFILE_KEY]: profile };
+}

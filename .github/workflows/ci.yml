@@ -65,6 +65,15 @@ jobs:
       - name: Client invoice and express receipt regressions
         run: node scripts/test-client-invoice-actions.mjs
 
+      - name: Duplicate receipt QZ printing
+        run: node scripts/test-duplicate-receipt-qz.mjs
+
+      - name: Owner rights screen
+        run: node scripts/test-owner-rights-screen.mjs
+
+      - name: Account takeover guard
+        run: node scripts/test-account-takeover-guard.mjs
+
       - name: Permission read boundaries
         run: node scripts/test-permission-read-boundaries.mjs
 

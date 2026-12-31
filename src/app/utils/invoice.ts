@@ -504,7 +504,11 @@ export async function connectQZ(savedPrinter?: string): Promise<void> {
   }
 }
 
-export async function agentPrint(html: string, printer?: string): Promise<"ok"|"fail"|"fallback"> {
+export async function agentPrint(
+  html: string,
+  printer?: string,
+  allowBrowserFallback = true,
+): Promise<"ok"|"fail"|"fallback"> {
   const target = printer || PA.printer;
   if (PA.status === "connected" && PA.qz && target) {
     try {
@@ -516,6 +520,13 @@ export async function agentPrint(html: string, printer?: string): Promise<"ok"|"
       notifyPA();
       return "fail";
     }
+  }
+  if (!allowBrowserFallback) {
+    PA.lastError = PA.status !== "connected"
+      ? PA.lastError || "QZ Tray n’est pas connecté. Connectez QZ Tray avant de réimprimer ce ticket."
+      : "Aucune imprimante QZ Tray n’est sélectionnée.";
+    notifyPA();
+    return "fail";
   }
   silentPrint(html);
   return "fallback";
@@ -660,8 +671,32 @@ ${lines.map(l => `
   return html;
 }
 
-export function printReceipt(inv: Invoice, boutique: Boutique, fallbackOperator?: string, isDuplicate?: boolean) {
-  silentPrint(buildReceiptHtml(inv, boutique, fallbackOperator, isDuplicate));
+// QZ Tray only exists on computers. iPadOS reports itself as a Mac with a touch screen.
+function isPhoneOrTablet() {
+  const { userAgent = "", maxTouchPoints = 0 } = navigator;
+  return /Android|iPhone|iPad|iPod/i.test(userAgent) || (/Macintosh/i.test(userAgent) && maxTouchPoints > 1);
+}
+
+export async function printReceipt(
+  inv: Invoice,
+  boutique: Boutique,
+  fallbackOperator?: string,
+  isDuplicate?: boolean,
+): Promise<"ok"|"fail"|"fallback"> {
+  const html = buildReceiptHtml(inv, boutique, fallbackOperator, isDuplicate);
+  if (isPhoneOrTablet()) {
+    silentPrint(html);
+    return "fallback";
+  }
+  // QZ Tray is only auto-connected from the POS screen, so a duplicate requested
+  // straight from the invoices has to open the connection itself.
+  let savedPrinter = boutique.printerName;
+  try { savedPrinter = localStorage.getItem(`tournal.printer.${boutique.id}`) || savedPrinter; } catch {}
+  if (PA.status !== "connected") await connectQZ(savedPrinter);
+  // On a computer, receipt duplicates must never open the browser print dialog.
+  // Keep the browser fallback disabled here without changing other print flows.
+  const printer = savedPrinter && PA.printers.includes(savedPrinter) ? savedPrinter : undefined;
+  return agentPrint(html, printer, false);
 }
 
 // ─── ORDER TICKET ─────────────────────────────────────────────────────────────

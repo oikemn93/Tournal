@@ -42,7 +42,7 @@ import { loadMyOpsStaffProfile, loadOpsShell } from "../lib/ops";
 import { AccessRequestNavigation } from "./components/AccessRequestNavigation";
 import { NotificationCenter } from "./components/NotificationCenter";
 import { CustomerSupportView } from "./screens/CustomerSupportView";
-import { ROLE_PRESETS } from "./permissions";
+import { ROLE_PRESETS, rightsWithProfile } from "./permissions";
 import type { Permission } from "./types";
 import { filterPaymentEventsByPeriod, formatPreciseDateTime, invoicePaymentEvents, invoiceRemainingAmount } from "./utils/payments";
 
@@ -6897,6 +6897,7 @@ function AdminView({ boutique, allBoutiques, platformUsers, currentUser, onUpdat
     {id:"compta"       as Permission, label:"Rapport",            icon:"📊"},
     {id:"inventaire"   as Permission, label:"Inventaire physique",icon:"📋"},
     {id:"marges"       as Permission, label:"Voir les marges",    icon:"📈"},
+    {id:"transferts"   as Permission, label:"Transferts",         icon:"🔄"},
   ];
 
   // ── guards ────────────────────────────────────────────────────────────────
@@ -6953,7 +6954,8 @@ function AdminView({ boutique, allBoutiques, platformUsers, currentUser, onUpdat
     if (isOwnerUser(userId)) return; // owner protected
     const u=platformUsers.find(x=>x.id===userId); if (!u) return;
     const bid=boutique.id;
-    const preset=ROLE_PRESETS[newRole];
+    // The owner decides each right: a profile only proposes a starting point.
+    const preset=ROLE_PRESETS[newRole] && window.confirm(`${u.nom} devient ${newRole}.\n\nOK : remplacer ses droits par le modèle ${newRole}.\nAnnuler : garder ses droits actuels.`) ? ROLE_PRESETS[newRole] : null;
     onUpdateUsers(prev=>prev.map(x=>x.id!==userId?x:{...x,assignments:x.assignments.map(a=>a.boutiqueId!==bid?a:{...a,role:newRole,...(preset?{droits:{...preset}}:{})})}));
     logAction("Rôle modifié",`${u.nom} · ${newRole}`,"🔄");
     setEditingRole(null);
@@ -7035,7 +7037,7 @@ function AdminView({ boutique, allBoutiques, platformUsers, currentUser, onUpdat
             const a=u.assignments.find(x=>x.boutiqueId===boutique.id)!;
             const isOwner=a.role==="Propriétaire"; const isMe=u.id===currentUser.id;
             const activePerms=permDefs.filter(p=>isOwner||a.droits[p.id]);
-            const roleIcon = isOwner?"👑":a.role==="Manager"?"🔑":"🪪";
+            const roleIcon = isOwner?"👑":a.role==="Manager"||a.role==="Gérant"?"🔑":"🪪";
             return <div key={u.id} className="bg-card rounded-2xl border border-border overflow-hidden">
               <div className="flex items-center gap-3 p-3.5">
                 <div className="w-12 h-12 rounded-2xl flex-shrink-0 flex items-center justify-center text-sm font-black" style={{ background:u.color+"22",color:u.color,fontFamily:"'Nunito', sans-serif" }}>{u.initials}</div>
@@ -9702,9 +9704,9 @@ export default function App() {
       // Fall back to adminProvision (SuperAdmin only) if the direct call is rejected.
       const tryUpsert = async ({ user, assignment }: { user: PlatformUser; assignment: BoutiqueAssignment }) => {
         try {
-          await upsertAssignmentDirect(assignment.boutiqueId, user.id, roleToDatabase(assignment.role), assignment.droits);
+          await upsertAssignmentDirect(assignment.boutiqueId, user.id, roleToDatabase(assignment.role), rightsWithProfile(assignment.droits, assignment.role));
         } catch {
-          await assignUserToBoutique(assignment.boutiqueId, user.id, roleToDatabase(assignment.role), assignment.droits);
+          await assignUserToBoutique(assignment.boutiqueId, user.id, roleToDatabase(assignment.role), rightsWithProfile(assignment.droits, assignment.role));
         }
       };
       const tryRemove = async ({ user, assignment }: { user: PlatformUser; assignment: BoutiqueAssignment }) => {
