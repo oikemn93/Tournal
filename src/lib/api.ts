@@ -1846,12 +1846,14 @@ export async function checkBackend(): Promise<boolean> {
 }
 
 export async function signQZ(toSign: string): Promise<string> {
-  const session = await refreshSessionIfNeeded();
-  const response = await fetch(`${SUPABASE_URL}/functions/v1/qz-sign`, {
+  const request = (session: AuthSession) => fetch(`${SUPABASE_URL}/functions/v1/qz-sign`, {
     method: "POST",
     headers: { apikey: PUBLISHABLE_KEY, Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json" },
     body: JSON.stringify({ request: toSign }),
   });
+  let response = await request(await refreshSessionIfNeeded());
+  // A token rejected server-side must not cost a receipt: renew it once.
+  if (response.status === 401) response = await request(await refreshSessionIfNeeded(true));
   const signature = await response.text();
   if (!response.ok || !signature) {
     // The Edge Function deliberately returns a short, safe diagnostic (for

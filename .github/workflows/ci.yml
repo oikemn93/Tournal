@@ -68,6 +68,12 @@ jobs:
       - name: Duplicate receipt QZ printing
         run: node scripts/test-duplicate-receipt-qz.mjs
 
+      - name: QZ Tray automatic reconnection
+        run: node scripts/test-qz-auto-reconnect.mjs
+
+      - name: QZ Tray signing contract
+        run: node scripts/test-qz-security.mjs
+
       - name: Owner rights screen
         run: node scripts/test-owner-rights-screen.mjs
 

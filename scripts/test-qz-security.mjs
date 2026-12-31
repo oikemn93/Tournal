@@ -12,5 +12,7 @@ assert.equal(await setup(async msg=>{assert.equal(msg,payload);return 'signed-ba
 await assert.rejects(setup(async()=>{throw new Error('signing unavailable');})(payload),/signing unavailable/);
 await assert.rejects(setup(async()=>'')(payload),/Signature QZ indisponible/);
 await assert.rejects(setup(()=>{throw new Error('sync failure');})(payload),/sync failure/);
-for(const file of ['src/app/App.tsx','src/app/utils/invoice.ts']){const s=readFileSync(file,'utf8');assert.ok(s.includes('configureQzSecurity(qz, signQZ)'));assert.ok(!s.includes('setSignaturePromise'));}
+assert.ok(readFileSync('src/app/utils/invoice.ts','utf8').includes('configureQzSecurity(qz, signQZ)'));
+for(const file of ['src/app/App.tsx','src/app/utils/invoice.ts'])assert.ok(!readFileSync(file,'utf8').includes('setSignaturePromise'));
+assert.ok(!readFileSync('src/app/App.tsx','utf8').includes('qz.websocket.connect'),'QZ Tray must keep a single shared connection');
 console.log('QZ security checks passed');

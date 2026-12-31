@@ -4,7 +4,7 @@ import type { Boutique, CartItem, Invoice, Product, PlatformUser, PaymentMethod 
 import { SEM, inputCls, searchInputCls, PAYMENT_METHODS, PM_ICON } from "../constants";
 import { fmt, today, imgSrc } from "../utils/formatting";
 import { productQty, lineTotal, lineDispQty, lineDispUnit } from "../utils/inventory";
-import { silentPrint, buildOrderTicketHtml, buildReceiptHtml, agentPrint, connectQZ, PA, usePAStatus } from "../utils/invoice";
+import { silentPrint, buildOrderTicketHtml, buildReceiptHtml, agentPrint, connectQZ, PA, usePAStatus, savedPrinter, selectQzPrinter } from "../utils/invoice";
 import { Modal } from "../components/Modal";
 import { Field } from "../components/Field";
 import { SubmitBtn } from "../components/SubmitBtn";
@@ -43,7 +43,7 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
   const [addPrice, setAddPrice] = useState("");
   const [addSellUnit, setAddSellUnit] = useState("");
   const [printerOpen, setPrinterOpen] = useState(false);
-  const [printerName, setPrinterName] = useState(() => localStorage.getItem(`tournal.printer.${boutique.id}`) ?? "");
+  const [printerName, setPrinterName] = useState(() => savedPrinter(boutique.id));
   const [qzBusy, setQzBusy] = useState(false);
   const posCats = boutique.categories ?? [];
 
@@ -53,9 +53,8 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
     finally { setQzBusy(false); }
   }
   function selectPrinter(name: string) {
-    PA.printer = name;
+    selectQzPrinter(boutique.id, name);
     setPrinterName(name);
-    localStorage.setItem(`tournal.printer.${boutique.id}`, name);
   }
 
   function getSellOptions(p: Product): string[] {
@@ -123,9 +122,6 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
     setPosTab("produits");
     setCheckoutOpen(true);
   }, [initialEditingInvoice?.id]);
-
-  // Auto-connect QZ Tray if configured
-  useEffect(()=>{ if (boutique.autoPrint && boutique.printerName && PA.status==="idle") connectQZ(boutique.printerName); },[]);
 
   async function doPrint(html: string, label: string) {
     setPrintJob({ status:"printing", html, label });
@@ -495,7 +491,7 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
 
       <div className="rounded-2xl border border-border bg-card px-3 py-2.5 flex items-center gap-3">
         <Printer size={16} className={pa.status==="connected" ? "text-emerald-600" : "text-muted-foreground"}/>
-        <div className="min-w-0 flex-1"><p className="text-xs font-black">Imprimante QZ Tray</p><p className="truncate text-xs text-muted-foreground">{pa.status==="connected" ? (printerName || pa.printer || "Sélectionnez une imprimante") : "Non connectée"}</p></div>
+        <div className="min-w-0 flex-1"><p className="text-xs font-black">Imprimante QZ Tray</p><p className="truncate text-xs text-muted-foreground">{pa.status==="connected" ? (pa.printer || "Sélectionnez une imprimante") : pa.status==="loading" ? "Connexion…" : "Non connectée"}</p></div>
         <button onClick={()=>setPrinterOpen(true)} className="rounded-xl bg-slate-100 px-3 py-2 text-xs font-bold"><Settings size={14} className="inline mr-1"/>Configurer</button>
       </div>
       {printerOpen && <Modal title="Imprimante QZ Tray" color={POS_COLOR} onClose={()=>setPrinterOpen(false)}>

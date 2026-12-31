@@ -20,8 +20,8 @@ if (!app.includes("verifyQuickPin(pinValue, boutique.id)")) {
 if ((app.match(/storePDFForSMS\([\s\S]*?\)\) \?\? ""/g) ?? []).length < 2) {
   throw new Error("nullable PDF share links must keep WhatsApp and SMS fallbacks safe");
 }
-if (!app.includes("return () => { PA.listeners.delete(cb); };")) {
-  throw new Error("legacy print-agent subscription must expose a void React cleanup");
+if (app.includes("PA.listeners")) {
+  throw new Error("the application must reuse the shared print agent instead of its own copy");
 }
 if (!invoice.includes("return () => { PA.listeners.delete(cb); };")) {
   throw new Error("modular print-agent subscription must expose a void React cleanup");

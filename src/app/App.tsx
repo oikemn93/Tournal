@@ -1,7 +1,6 @@
-import { configureQzSecurity } from "./utils/qzSecurity";
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { createPortal } from "react-dom";
-import { checkBackend, signQZ, sendInvoiceEmail, storePDFForSMS, getCurrentAuthUser, hasAuthenticatedSession, validateServerSession, refreshSessionIfNeeded, getAuthBootstrap, signInWithPhone, changeOwnPassword, getPinStatus, setQuickPin, verifyQuickPin, startAppSession, validateAppSession, lockAppSession, setAppSessionRecoveryHandler, signOut as signOutFromSupabase, createBoutique, createUser, resetUserPassword, subscribeToBoutiqueChanges, subscribeToBoutiqueSync, isBoutiqueSyncV2Enabled, assignUserToBoutique, unassignUserFromBoutique, upsertAssignmentDirect, deleteAssignmentDirect, recordAuditLog, loadBoutiqueSnapshot, FULL_BOOTSTRAP_HISTORY_DAYS, BOUNDED_BOOTSTRAP_HISTORY_DAYS, loadBoutiqueSyncPatch, loadBoutiquePlatformUsers, loadPlatformUsers, loadGroupes, saveGroupes, loadAuthSettings as loadStoredAuthSettings, saveAuthSettings, updateBoutiqueProfile, createCategory, updateCategory, deleteCategory, updateProductCategory, type BoutiqueSyncEvent, type BoutiqueSyncPatch, type LegacyBoutiqueChange, recordTechLog, loadTechLogs } from "../lib/api";
+import { checkBackend, sendInvoiceEmail, storePDFForSMS, getCurrentAuthUser, hasAuthenticatedSession, validateServerSession, refreshSessionIfNeeded, getAuthBootstrap, signInWithPhone, changeOwnPassword, getPinStatus, setQuickPin, verifyQuickPin, startAppSession, validateAppSession, lockAppSession, setAppSessionRecoveryHandler, signOut as signOutFromSupabase, createBoutique, createUser, resetUserPassword, subscribeToBoutiqueChanges, subscribeToBoutiqueSync, isBoutiqueSyncV2Enabled, assignUserToBoutique, unassignUserFromBoutique, upsertAssignmentDirect, deleteAssignmentDirect, recordAuditLog, loadBoutiqueSnapshot, FULL_BOOTSTRAP_HISTORY_DAYS, BOUNDED_BOOTSTRAP_HISTORY_DAYS, loadBoutiqueSyncPatch, loadBoutiquePlatformUsers, loadPlatformUsers, loadGroupes, saveGroupes, loadAuthSettings as loadStoredAuthSettings, saveAuthSettings, updateBoutiqueProfile, createCategory, updateCategory, deleteCategory, updateProductCategory, type BoutiqueSyncEvent, type BoutiqueSyncPatch, type LegacyBoutiqueChange, recordTechLog, loadTechLogs } from "../lib/api";
 import { getNotifications, markNotificationRead, markAllNotificationsRead, dismissAllNotifications, subscribeToNotifications, getPushState, enableWebPush, disableWebPush, syncWebPushBoutique, type PushState } from "../lib/notifications";
 import { toast, Toaster } from "sonner";
 import {
@@ -43,6 +42,8 @@ import { AccessRequestNavigation } from "./components/AccessRequestNavigation";
 import { NotificationCenter } from "./components/NotificationCenter";
 import { CustomerSupportView } from "./screens/CustomerSupportView";
 import { ROLE_PRESETS, rightsWithProfile } from "./permissions";
+// One QZ Tray connection is shared by the whole application.
+import { PA, agentPrint, connectQZ, keepQzConnected, savedPrinter, selectQzPrinter, usePAStatus } from "./utils/invoice";
 import type { Permission } from "./types";
 import { filterPaymentEventsByPeriod, formatPreciseDateTime, invoicePaymentEvents, invoiceRemainingAmount } from "./utils/payments";
 
@@ -5204,101 +5205,6 @@ function silentPrint(html: string) {
 // ─── QZ TRAY CERTIFICATE (embedded — avoids fetch failures in proxy environments)
 
 
-// ─── PRINT AGENT (QZ Tray WebSocket) ─────────────────────────────────────────
-
-const PA: {
-  status: "idle"|"loading"|"connected"|"disconnected";
-  qz: any; printers: string[]; printer: string; lastError: string|null;
-  listeners: Set<()=>void>;
-} = { status:"idle", qz:null, printers:[], printer:"", lastError:null, listeners: new Set() };
-
-function onPAChange(cb: ()=>void) { PA.listeners.add(cb); return () => { PA.listeners.delete(cb); }; }
-function notifyPA() { PA.listeners.forEach(cb=>cb()); }
-
-function usePAStatus() {
-  const [, tick] = useState(0);
-  useEffect(()=>{ const unsub = onPAChange(()=>tick(t=>t+1)); return unsub; }, []);
-  return PA;
-}
-
-function qzErrorMessage(error: unknown) {
-  const raw = error instanceof Error ? error.message : String(error || "");
-  const message = raw.replace(/\s+/g, " ").trim();
-  if (!message || message === "load failed") return "Le module QZ Tray n’a pas pu être chargé. Vérifiez la connexion Internet puis réessayez.";
-  if (/connection|websocket|refused|closed|failed to connect/i.test(message)) {
-    return "QZ Tray ne répond pas. Vérifiez qu’il est lancé sur ce poste, puis réessayez.";
-  }
-  return message.slice(0, 240);
-}
-
-async function connectQZ(savedPrinter?: string): Promise<void> {
-  if (PA.status === "loading" || PA.status === "connected") return;
-  PA.status = "loading"; PA.lastError = null; notifyPA();
-  try {
-    if (!(window as any).qz) {
-      await new Promise<void>((resolve, reject) => {
-        const s = document.createElement("script");
-        const timeout = window.setTimeout(() => {
-          s.remove();
-          reject(new Error("Le chargement de QZ Tray a dépassé 10 secondes"));
-        }, 10_000);
-        s.src = "https://cdn.jsdelivr.net/npm/qz-tray@2.2.4/qz-tray.js";
-        s.onload = ()=>{ window.clearTimeout(timeout); resolve(); };
-        s.onerror = ()=>{ window.clearTimeout(timeout); reject(new Error("load failed")); };
-        document.head.appendChild(s);
-      });
-    }
-    const qz = (window as any).qz;
-    if (!qz) throw new Error("qz unavailable");
-
-    configureQzSecurity(qz, signQZ);
-
-    if (!qz.websocket.isActive()) {
-      await qz.websocket.connect({
-        host:"localhost",
-        // Tournal is served over HTTPS. A ws:// connection is mixed content
-        // and is commonly blocked by browsers. QZ Tray exposes secure ports
-        // in pairs so keep the documented fallback range as well.
-        port:{ secure:[8181,8282,8383,8484] },
-        usingSecure: true, keepAlive: 60, retries: 2,
-      });
-    }
-    PA.qz = qz; PA.status = "connected";
-    qz.websocket.setClosedCallbacks(()=>{
-      PA.status="disconnected"; PA.qz=null; PA.printers=[];
-      PA.lastError = "La connexion à QZ Tray a été fermée.";
-      notifyPA();
-    });
-
-    const found = await qz.printers.find();
-    PA.printers = Array.isArray(found) ? found : (found ? [found] : []);
-    if (savedPrinter && PA.printers.includes(savedPrinter)) PA.printer = savedPrinter;
-    else if (!PA.printer && PA.printers.length > 0) PA.printer = PA.printers[0];
-    notifyPA();
-  } catch (error) {
-    PA.status = "disconnected"; PA.qz = null; PA.printers = [];
-    PA.lastError = qzErrorMessage(error);
-    notifyPA();
-  }
-}
-
-async function agentPrint(html: string, printer?: string): Promise<"ok"|"fail"|"fallback"> {
-  const target = printer || PA.printer;
-  if (PA.status === "connected" && PA.qz && target) {
-    try {
-      const cfg = PA.qz.configs.create(target, { size:{width:72,height:null}, units:"mm", copies:1 });
-      await PA.qz.print(cfg, [{ type:"pixel", format:"html", flavor:"plain", data:html }]);
-      return "ok";
-    } catch (error) {
-      PA.lastError = qzErrorMessage(error);
-      notifyPA();
-      return "fail";
-    }
-  }
-  silentPrint(html);
-  return "fallback";
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 
 function buildReceiptHtml(inv: Invoice, boutique: Boutique, fallbackOperator?: string, isDuplicate?: boolean): string {
@@ -6462,12 +6368,12 @@ function PrinterSection({ boutique, onUpdate }: { boutique: Boutique; onUpdate: 
 
   // Auto-connect when section mounts if boutique has a saved printer
   useEffect(() => {
-    connectQZ(boutique.printerName);
+    void connectQZ(savedPrinter(boutique.id) || undefined);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function selectPrinter(name: string) {
-    PA.printer = name;
+    selectQzPrinter(boutique.id, name);
     onUpdate({ printerName: name });
   }
 
@@ -6530,7 +6436,7 @@ ${PA.printer ? `<div class="c" style="font-size:8pt;margin-top:2mm">Imprimante :
           <p className="text-xs text-muted-foreground mt-0.5 leading-snug">{sc.text}</p>
           {pa.status === "disconnected" && pa.lastError && <p className="text-xs mt-1 leading-snug" style={{ color:"#b91c1c" }}>{pa.lastError}</p>}
         </div>
-        <button onClick={()=>{ PA.status="idle"; notifyPA(); connectQZ(boutique.printerName); }} disabled={pa.status==="loading"}
+        <button onClick={()=>void connectQZ(savedPrinter(boutique.id) || undefined)} disabled={pa.status==="loading"}
           className="px-3 py-1.5 rounded-xl text-xs font-black active:scale-95 flex-shrink-0"
           style={{ background:PC+"18", color:PC, opacity:pa.status==="loading"?0.5:1 }}>
           {pa.status==="loading" ? "…" : pa.status==="connected" ? "Reconnecter" : "Connecter"}
@@ -7559,8 +7465,6 @@ function POSView({ boutique, allBoutiques, currentUser, onUpdate, logAction }: {
   const [deleteOrderId, setDeleteOrderId] = useState<string|null>(null);
   const [printJob, setPrintJob] = useState<{status:"printing"|"ok"|"fail"|"fallback";html:string;label:string}|null>(null);
 
-  // Auto-connect QZ Tray if configured
-  useEffect(()=>{ if (boutique.autoPrint && boutique.printerName && PA.status==="idle") connectQZ(boutique.printerName); },[]);
 
   async function doPrint(html: string, label: string) {
     setPrintJob({ status:"printing", html, label });
@@ -9540,6 +9444,12 @@ export default function App() {
   useEffect(() => { activeBoutiqueIdRef.current = activeBoutiqueId; }, [activeBoutiqueId]);
   useEffect(() => { platformUsersRef.current = platformUsers; }, [platformUsers]);
   useEffect(() => { currentUserRef.current = currentUser; }, [currentUser]);
+
+  // Printing must survive a refresh, a browser restart or a QZ Tray restart.
+  useEffect(() => {
+    if (screen !== "app" || !activeBoutiqueId || !appSessionReady) return;
+    return keepQzConnected(activeBoutiqueId);
+  }, [activeBoutiqueId, appSessionReady, screen]);
 
   const boutique = boutiques.find(b=>b.id===activeBoutiqueId)??null;
 
