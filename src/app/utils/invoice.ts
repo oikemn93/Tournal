@@ -504,7 +504,11 @@ export async function connectQZ(savedPrinter?: string): Promise<void> {
   }
 }
 
-export async function agentPrint(html: string, printer?: string): Promise<"ok"|"fail"|"fallback"> {
+export async function agentPrint(
+  html: string,
+  printer?: string,
+  allowBrowserFallback = true,
+): Promise<"ok"|"fail"|"fallback"> {
   const target = printer || PA.printer;
   if (PA.status === "connected" && PA.qz && target) {
     try {
@@ -516,6 +520,13 @@ export async function agentPrint(html: string, printer?: string): Promise<"ok"|"
       notifyPA();
       return "fail";
     }
+  }
+  if (!allowBrowserFallback) {
+    PA.lastError = PA.status !== "connected"
+      ? "QZ Tray n’est pas connecté. Connectez QZ Tray avant de réimprimer ce ticket."
+      : "Aucune imprimante QZ Tray n’est sélectionnée.";
+    notifyPA();
+    return "fail";
   }
   silentPrint(html);
   return "fallback";
@@ -660,8 +671,15 @@ ${lines.map(l => `
   return html;
 }
 
-export function printReceipt(inv: Invoice, boutique: Boutique, fallbackOperator?: string, isDuplicate?: boolean) {
-  silentPrint(buildReceiptHtml(inv, boutique, fallbackOperator, isDuplicate));
+export function printReceipt(
+  inv: Invoice,
+  boutique: Boutique,
+  fallbackOperator?: string,
+  isDuplicate?: boolean,
+): Promise<"ok"|"fail"|"fallback"> {
+  // Receipt duplicates must never open the browser print dialog.
+  // Keep the browser fallback disabled here without changing other print flows.
+  return agentPrint(buildReceiptHtml(inv, boutique, fallbackOperator, isDuplicate), undefined, false);
 }
 
 // ─── ORDER TICKET ─────────────────────────────────────────────────────────────
