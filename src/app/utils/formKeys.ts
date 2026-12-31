@@ -2,11 +2,12 @@ import type React from "react";
 import { isPhoneOrTablet } from "./device";
 
 // Keyboard navigation shared by the sale and payment forms.
-//   Enter / ↓ : next field      ↑ : previous field
-//   ← →       : change the option of a choice (unit, payment method)
-//   Tab       : browser order, kept inside the open window
-// Enter on the last field moves to the main button; a second Enter confirms, so
-// money is never committed by the key that ended the typing.
+//   Enter  : validates the window from any field
+//   ↑ ↓    : previous / next field
+//   ← →    : change the option of a choice (unit, payment method)
+//   Tab    : browser order, kept inside the open window
+//   Escape : closes the window (see Modal)
+// An incomplete form is not submitted: Enter shows the field still missing.
 
 const FIELD = 'input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [role="radiogroup"]';
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled])';
@@ -66,6 +67,12 @@ export function handleFormKeys(event: React.KeyboardEvent<HTMLElement>) {
   // Also stops the browser from adding or removing 1 on a quantity or a price.
   event.preventDefault();
   const fields = all(root, FIELD);
+  if (enter) {
+    const main = mainButton(root);
+    if (main) main.click();
+    else focusField(fields.find(field => field instanceof HTMLInputElement && field.type === "number" && !(Number(field.value) > 0)));
+    return;
+  }
   const current = fields.findIndex(field => field === target || field.contains(target));
   if (up) {
     const before = current >= 0 ? fields[current - 1] : fields.filter(field => field.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING).pop();
@@ -73,11 +80,8 @@ export function handleFormKeys(event: React.KeyboardEvent<HTMLElement>) {
     return;
   }
   const after = current >= 0 ? fields[current + 1] : fields.find(field => target.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING);
-  if (after) { focusField(after); return; }
-  const main = mainButton(root);
-  if (main) main.focus();
-  // The form is incomplete: go back to what is missing.
-  else focusField(fields.find(field => field instanceof HTMLInputElement && field.type === "number" && !(Number(field.value) > 0)));
+  if (after) focusField(after);
+  else mainButton(root)?.focus();
 }
 
 /** Arrow keys inside a grid or a list of products. Enter opens the focused one. */

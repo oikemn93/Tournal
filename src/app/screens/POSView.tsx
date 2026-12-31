@@ -311,13 +311,6 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
     }
   }
 
-  // Quantity and price are both known: Enter adds the line straight away.
-  function confirmAddOnEnter(event: React.KeyboardEvent) {
-    if (event.key !== "Enter" || event.repeat || !(Number(addQty) > 0) || !(Number(addPrice) > 0)) return;
-    event.preventDefault();
-    confirmAdd();
-  }
-
   // Search → Enter opens the first product; an empty search validates the cart.
   function onSearchKeys(event: React.KeyboardEvent<HTMLInputElement>) {
     if (event.key === "ArrowDown") {
@@ -480,6 +473,13 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
     setCheckoutOpen(false); setDone(false); setLastInv(null); setEditingInvoice(null); setOrderOrigin("pos");
   }
 
+  // Escape puts the window away without losing the articles already entered.
+  function closeCheckout() {
+    if (submittingOrder) return;
+    if (done || editingInvoice) resetCheckout();
+    else setCheckoutOpen(false);
+  }
+
   async function checkout() {
     if (cart.length === 0 || submittingOrder) return;
     const client = clientNom.trim() || "Client comptoir";
@@ -532,7 +532,7 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
         <div className="min-w-0 flex-1"><p className="text-xs font-black">Imprimante QZ Tray</p><p className="truncate text-xs text-muted-foreground">{pa.status==="connected" ? (pa.printer || "Sélectionnez une imprimante") : pa.status==="loading" ? "Connexion…" : "Non connectée"}</p></div>
         <button onClick={()=>setPrinterOpen(true)} className="rounded-xl bg-slate-100 px-3 py-2 text-xs font-bold"><Settings size={14} className="inline mr-1"/>Configurer</button>
       </div>
-      {printerOpen && <Modal title="Imprimante QZ Tray" color={POS_COLOR} onClose={()=>setPrinterOpen(false)}>
+      {printerOpen && <Modal title="Imprimante QZ Tray" color={POS_COLOR} onClose={()=>setPrinterOpen(false)} keyboard>
         <p className="mb-3 text-sm text-muted-foreground">QZ Tray doit être installé et ouvert sur ce poste. À la première utilisation, acceptez la demande locale de QZ Tray.</p>
         <button onClick={connectPrinter} disabled={qzBusy} className="w-full rounded-2xl bg-slate-800 py-3 font-black text-white disabled:opacity-50">{qzBusy ? "Connexion…" : pa.status==="connected" ? "Actualiser les imprimantes" : "Connecter QZ Tray"}</button>
         {pa.status==="disconnected" && pa.lastError && <p className="mt-3 text-sm font-medium text-red-700">{pa.lastError}</p>}
@@ -758,7 +758,7 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
 
       {/* Checkout modal */}
       {checkoutOpen && (
-        <Modal title={editingInvoice ? `Modifier ${editingInvoice.id}` : "Nouvelle commande"} color={POS_COLOR} onClose={resetCheckout} keyboard>
+        <Modal title={editingInvoice ? `Modifier ${editingInvoice.id}` : "Nouvelle commande"} color={POS_COLOR} onClose={resetCheckout} keyboard onEscape={closeCheckout}>
           {!done ? (<>
             <div className="space-y-2">
               {cart.map((item, lineIndex) => {
@@ -837,7 +837,7 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
               <input value={clientNom} onChange={e=>{setClientNom(e.target.value);setSelectedClientId(undefined);}} placeholder="Client comptoir" className={inputCls} autoFocus={selectedClientId==null&&hasKeyboard()}/>
             </Field>
             <Field label="TÉLÉPHONE (optionnel)" color={POS_COLOR}>
-              <input value={clientTel} onChange={e=>{ const v=e.target.value; setClientTel(v.startsWith("+221 ")?v:"+221 "); setSelectedClientId(undefined); }} placeholder="+221 77 000 0000" className={inputCls} onKeyDown={e=>{if(e.key==="Enter"&&!e.repeat){e.preventDefault();void checkout();}}}/>
+              <input value={clientTel} onChange={e=>{ const v=e.target.value; setClientTel(v.startsWith("+221 ")?v:"+221 "); setSelectedClientId(undefined); }} placeholder="+221 77 000 0000" className={inputCls}/>
             </Field>
             <button data-main autoFocus={selectedClientId!=null&&hasKeyboard()} disabled={submittingOrder || cart.length===0} onClick={checkout} className="w-full py-4 rounded-2xl font-black text-base flex items-center justify-center gap-2 active:scale-95 disabled:opacity-60" style={{ background:POS_COLOR, color:"#fff", fontFamily:"'Nunito', sans-serif" }}>
               <ClipboardList size={18}/> {submittingOrder ? "Enregistrement…" : editingInvoice ? "Enregistrer les modifications" : "Enregistrer la commande"}
@@ -879,7 +879,7 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
       )}
 
       {cancelConfirmation && (
-        <Modal title="Annuler la commande" color="#ef4444" onClose={()=>{ if (!cancelBusy) setCancelConfirmation(null); }}>
+        <Modal title="Annuler la commande" color="#ef4444" onClose={()=>{ if (!cancelBusy) setCancelConfirmation(null); }} keyboard>
           <p className="text-sm text-muted-foreground">Es-tu sûr de vouloir annuler cette commande&nbsp;? Elle restera conservée dans l’historique avec le statut <strong>Annulée</strong>.</p>
           <div className="mt-3 rounded-xl bg-muted px-3 py-2 text-sm font-bold">{cancelConfirmation.id} · {cancelConfirmation.client} · {fmt(cancelConfirmation.montant)}</div>
           <Field label="MOTIF D’ANNULATION (optionnel)" color="#ef4444">
@@ -894,7 +894,7 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
 
       {/* Vente express modal */}
       {expressModal && (
-        <Modal title={`${canEncaissVente ? "Vente express" : "Commande express"} — ${expressModal.nom}`} color={POS_COLOR} onClose={() => { if (!expBusy) setExpressModal(null); }} keyboard onEscape={() => { if (!expBusy) setExpressModal(null); }}>
+        <Modal title={`${canEncaissVente ? "Vente express" : "Commande express"} — ${expressModal.nom}`} color={POS_COLOR} onClose={() => { if (!expBusy) setExpressModal(null); }} keyboard>
           {expDone ? (
             <div className="flex flex-col items-center gap-3 py-6 rounded-2xl" style={{ background:SEM.success.bg }}>
               <CheckCircle size={40} style={{ color:SEM.success.accent }}/>
@@ -971,7 +971,7 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
       )}
       {/* Quick-add modal — must be LAST so it renders above checkout modal */}
       {addModal && (
-        <Modal title={addModal.nom} color={POS_COLOR} onClose={() => setAddModal(null)} keyboard onEscape={() => setAddModal(null)}>
+        <Modal title={addModal.nom} color={POS_COLOR} onClose={() => setAddModal(null)} keyboard>
           <div className="flex gap-4 items-center">
             <img src={imgSrc(addModal.img,160,160)} alt={addModal.nom} className="w-24 h-24 rounded-2xl object-cover flex-shrink-0"/>
             <div>
@@ -997,12 +997,12 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
             <Field label={`QUANTITÉ (${addSellUnit})`} color={POS_COLOR}>
               <div className="flex items-center gap-2">
                 <button onClick={()=>setAddQty(q=>String(Math.max(1,Number(q)-1)))} className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background:POS_COLOR+"22" }}><Minus size={14} style={{ color:POS_COLOR }}/></button>
-                <input value={addQty} onChange={e=>setAddQty(e.target.value)} onKeyDown={confirmAddOnEnter} type="number" className={inputCls+" text-center font-black"} autoFocus/>
+                <input value={addQty} onChange={e=>setAddQty(e.target.value)} type="number" className={inputCls+" text-center font-black"} autoFocus/>
                 <button onClick={()=>setAddQty(q=>String(Number(q)+1))} className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background:POS_COLOR+"22" }}><Plus size={14} style={{ color:POS_COLOR }}/></button>
               </div>
             </Field>
             <Field label={`PRIX / ${addSellUnit.toUpperCase()}`} color={POS_COLOR}>
-              <input value={addPrice} onChange={e=>setAddPrice(e.target.value)} onKeyDown={confirmAddOnEnter} type="number" placeholder="0 F" className={inputCls+" text-center font-black"}/>
+              <input value={addPrice} onChange={e=>setAddPrice(e.target.value)} type="number" placeholder="0 F" className={inputCls+" text-center font-black"}/>
             </Field>
           </div>
           {Number(addQty) > 0 && sellConversion(Number(addQty), addSellUnit, addModal) && (
