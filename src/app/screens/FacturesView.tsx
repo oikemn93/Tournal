@@ -1244,7 +1244,7 @@ export function FacturesView({ boutique, allBoutiques, platformUsers, currentUse
 
       {/* Quick encaissement modal — multi-mode */}
       {canCollectPayment && encaissInv && (
-        <Modal title={`Encaisser · ${encaissInv.id}`} color={SEM.success.accent} onClose={()=>{setEncaissInv(null);setEncaissSplit([{method:"Espèces",amount:0}]);setEncaissDone(false);}} keyboard>
+        <Modal title={`Encaisser · ${encaissInv.id}`} color={SEM.success.accent} onClose={()=>{setEncaissInv(null);setEncaissSplit([{method:"Espèces",amount:0}]);setEncaissDone(false);}} keyboard onEscape={()=>{if(submittingPayment)return;setEncaissInv(null);setEncaissSplit([{method:"Espèces",amount:0}]);setEncaissDone(false);}}>
           {/* Invoice detail */}
           <div className="bg-muted rounded-2xl p-4">
             <p className="font-bold text-sm">{encaissInv.client}</p>
