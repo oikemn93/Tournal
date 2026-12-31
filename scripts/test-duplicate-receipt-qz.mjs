@@ -28,6 +28,8 @@ globalThis.document = {
   head: { appendChild(script) { queueMicrotask(() => script.onerror()); } },
 };
 globalThis.window = {};
+function device(userAgent, maxTouchPoints = 0) { Object.defineProperty(globalThis, 'navigator', { value: { userAgent, maxTouchPoints }, configurable: true }); }
+device('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 10); // touch-screen PC: still a computer
 
 // Each load is a fresh module instance, so the printer state starts clean.
 const dir = mkdtempSync(join(tmpdir(), 'tournal-qz-'));
@@ -86,5 +88,18 @@ assert.match(mod.PA.lastError, /paper out/);
 delete window.qz; mod = await load();
 assert.equal(await mod.printReceipt(invoice, boutique, 'Moussa', true), 'fail');
 assert.equal(browserPrints, 0);
+
+// Phones and tablets cannot run QZ Tray: they keep the browser print.
+for (const [userAgent, touch] of [['Mozilla/5.0 (Linux; Android 14)', 5], ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)', 5], ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 5]]) {
+  device(userAgent, touch);
+  window.qz = fakeQz(); mod = await load();
+  const before = browserPrints;
+  assert.equal(await mod.printReceipt(invoice, boutique, 'Moussa', true), 'fallback');
+  assert.equal(browserPrints, before + 1);
+  assert.equal(window.qz.connects, 0);
+}
+device('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 0);
+window.qz = fakeQz(); mod = await load();
+assert.equal(await mod.printReceipt(invoice, boutique, 'Moussa', true), 'ok');
 
 console.log('Duplicate receipt QZ printing: OK');
