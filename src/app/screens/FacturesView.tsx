@@ -5,7 +5,7 @@ import { SEM, inputCls, searchInputCls, PAYMENT_METHODS, PM_ICON, PM_COLOR, PLAC
 import { createSale, recordPayment, recordMultiPayment, returnSale, openCaisseSession, closeCaisseSession, createInvoiceShare, loadBoutiqueHistoryRange, loadInvoiceLines } from "../../lib/api";
 import { fmt, today, imgSrc } from "../utils/formatting";
 import { invBadge, lineTotal, lineDispQty, lineDispUnit, genInvoiceId, productQty, getSiblings, invoiceMargin, lineUnitCost } from "../utils/inventory";
-import { buildReceiptHtml, openInvoicePDF, buildInvoiceMessage, generateInvoicePDFBlob, agentPrint, printReceipt, printCaisseReport } from "../utils/invoice";
+import { buildReceiptHtml, openInvoicePDF, buildInvoiceMessage, generateInvoicePDFBlob, agentPrint, printReceipt, printCaisseReport, PA } from "../utils/invoice";
 import { Modal } from "../components/Modal";
 import { Field } from "../components/Field";
 import { SubmitBtn } from "../components/SubmitBtn";
@@ -173,6 +173,17 @@ export function FacturesView({ boutique, allBoutiques, platformUsers, currentUse
   onPaymentRecorded?: (clientId: number, invoiceId: string) => void;
 }) {
   const { invoices, clients, products, entries } = boutique;
+  const [printingDuplicate, setPrintingDuplicate] = useState(false);
+  async function printDuplicate(inv: Invoice) {
+    if (printingDuplicate) return;
+    setPrintingDuplicate(true);
+    try {
+      const result = await printReceipt(inv, boutique, currentUser.nom, true);
+      if (result === "fail") alert(PA.lastError ?? "Impression du duplicata impossible.");
+    } finally {
+      setPrintingDuplicate(false);
+    }
+  }
   const siblings = getSiblings(boutique.id, allBoutiques, platformUsers);
   // Every registered customer, including wholesalers, keeps their complete
   // history on their own record. The general invoice desk is reserved for
@@ -1045,8 +1056,8 @@ export function FacturesView({ boutique, allBoutiques, platformUsers, currentUse
             <FileText size={16}/>
           </button>
           {detailInv.acompte > 0 ? (
-            <button onClick={()=>printReceipt(detailInv, boutique, currentUser.nom, true)} className="flex-1 py-3.5 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 active:scale-95" style={{ background:"#0f172a", color:"#fff" }}>
-              <Receipt size={16}/> Duplicata ticket
+            <button disabled={printingDuplicate} onClick={()=>printDuplicate(detailInv)} className="flex-1 py-3.5 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 active:scale-95 disabled:opacity-60" style={{ background:"#0f172a", color:"#fff" }}>
+              <Receipt size={16}/> {printingDuplicate ? "Impression…" : "Duplicata ticket"}
             </button>
           ) : (
             <button disabled title="Encaissez la commande avant d'imprimer le ticket de caisse" className="flex-1 py-3.5 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 cursor-not-allowed" style={{ background:"#e2ddca", color:"#a39b7f" }}>
