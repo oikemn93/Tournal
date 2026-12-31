@@ -523,7 +523,7 @@ export async function agentPrint(
   }
   if (!allowBrowserFallback) {
     PA.lastError = PA.status !== "connected"
-      ? "QZ Tray n’est pas connecté. Connectez QZ Tray avant de réimprimer ce ticket."
+      ? PA.lastError || "QZ Tray n’est pas connecté. Connectez QZ Tray avant de réimprimer ce ticket."
       : "Aucune imprimante QZ Tray n’est sélectionnée.";
     notifyPA();
     return "fail";
@@ -671,15 +671,21 @@ ${lines.map(l => `
   return html;
 }
 
-export function printReceipt(
+export async function printReceipt(
   inv: Invoice,
   boutique: Boutique,
   fallbackOperator?: string,
   isDuplicate?: boolean,
 ): Promise<"ok"|"fail"|"fallback"> {
+  // QZ Tray is only auto-connected from the POS screen, so a duplicate requested
+  // straight from the invoices has to open the connection itself.
+  let savedPrinter = boutique.printerName;
+  try { savedPrinter = localStorage.getItem(`tournal.printer.${boutique.id}`) || savedPrinter; } catch {}
+  if (PA.status !== "connected") await connectQZ(savedPrinter);
   // Receipt duplicates must never open the browser print dialog.
   // Keep the browser fallback disabled here without changing other print flows.
-  return agentPrint(buildReceiptHtml(inv, boutique, fallbackOperator, isDuplicate), undefined, false);
+  const printer = savedPrinter && PA.printers.includes(savedPrinter) ? savedPrinter : undefined;
+  return agentPrint(buildReceiptHtml(inv, boutique, fallbackOperator, isDuplicate), printer, false);
 }
 
 // ─── ORDER TICKET ─────────────────────────────────────────────────────────────
