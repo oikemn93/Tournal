@@ -74,6 +74,9 @@ jobs:
       - name: QZ Tray signing contract
         run: node scripts/test-qz-security.mjs
 
+      - name: Sale keyboard navigation
+        run: node scripts/test-sale-keyboard.mjs
+
       - name: Owner rights screen
         run: node scripts/test-owner-rights-screen.mjs
 

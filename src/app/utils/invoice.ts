@@ -1,5 +1,6 @@
 import { configureQzSecurity } from "./qzSecurity";
 import { useState, useEffect } from "react";
+import { isPhoneOrTablet } from "./device";
 import { signQZ } from "../../lib/api";
 import type { Invoice, Boutique, Client, CaisseSession } from "../types";
 import { lineDispQty, lineDispUnit, lineTotal } from "./inventory";
@@ -428,8 +429,12 @@ export function silentPrint(html: string) {
   if (!doc) { document.body.removeChild(iframe); return; }
   doc.open(); doc.write(hardenGeneratedHtml(html)); doc.close();
   setTimeout(() => {
+    const focused = document.activeElement as HTMLElement | null;
     iframe.contentWindow?.focus();
     iframe.contentWindow?.print();
+    // Give the keyboard back to the sale once the print dialog is closed.
+    window.focus();
+    focused?.focus?.({ preventScroll: true });
     setTimeout(() => { try { document.body.removeChild(iframe); } catch {} }, 3000);
   }, 350);
 }
@@ -473,12 +478,7 @@ export function selectQzPrinter(boutiqueId: string, name: string) {
   notifyPA();
 }
 
-// QZ Tray only exists on computers. iPadOS reports itself as a Mac with a touch screen.
-function isPhoneOrTablet() {
-  const { userAgent = "", maxTouchPoints = 0 } = navigator;
-  return /Android|iPhone|iPad|iPod/i.test(userAgent) || (/Macintosh/i.test(userAgent) && maxTouchPoints > 1);
-}
-
+// QZ Tray only exists on computers.
 function usesQz(boutiqueId: string) {
   if (isPhoneOrTablet()) return false;
   try { return localStorage.getItem(QZ_STATION_KEY) === "1" || !!savedPrinter(boutiqueId); } catch { return false; }

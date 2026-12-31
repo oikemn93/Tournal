@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Search, Plus, Minus, ChevronRight, ShoppingBag, Trash2, CheckCircle, AlertCircle, Zap, ClipboardList, Printer, Settings, Pencil } from "lucide-react";
 import type { Boutique, CartItem, Invoice, Product, PlatformUser, PaymentMethod } from "../types";
 import { SEM, inputCls, searchInputCls, PAYMENT_METHODS, PM_ICON } from "../constants";
 import { fmt, today, imgSrc } from "../utils/formatting";
 import { productQty, lineTotal, lineDispQty, lineDispUnit } from "../utils/inventory";
+import { handleGridKeys, hasKeyboard, radioProps } from "../utils/formKeys";
 import { silentPrint, buildOrderTicketHtml, buildReceiptHtml, agentPrint, connectQZ, PA, usePAStatus, savedPrinter, selectQzPrinter } from "../utils/invoice";
 import { Modal } from "../components/Modal";
 import { Field } from "../components/Field";
@@ -37,6 +38,8 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
 
   // Order taking
   const [search, setSearch] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  const addOpenerRef = useRef<HTMLElement | null>(null);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [addModal, setAddModal] = useState<Product|null>(null);
   const [addQty, setAddQty] = useState("");
@@ -308,7 +311,42 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
     }
   }
 
+  // Quantity and price are both known: Enter adds the line straight away.
+  function confirmAddOnEnter(event: React.KeyboardEvent) {
+    if (event.key !== "Enter" || event.repeat || !(Number(addQty) > 0) || !(Number(addPrice) > 0)) return;
+    event.preventDefault();
+    confirmAdd();
+  }
+
+  // Search → Enter opens the first product; an empty search validates the cart.
+  function onSearchKeys(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      document.querySelector<HTMLElement>('[data-screen-source="relational-pos"] button[data-product]')?.focus();
+    }
+    if (event.key !== "Enter" || event.repeat || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    if (search.trim()) { if (filtered[0]) openAdd(filtered[0]); }
+    else if (cart.length > 0) setCheckoutOpen(true);
+  }
+
+  // Ready for the next product as soon as a window closes.
+  const windowOpen = !!addModal || !!expressModal || checkoutOpen;
+  useEffect(() => {
+    if (windowOpen || posTab !== "produits" || !hasKeyboard()) return;
+    searchRef.current?.focus({ preventScroll: true });
+    searchRef.current?.select();
+  }, [windowOpen, posTab]);
+
+  // A product added from the order window gives the focus back to that window.
+  useEffect(() => {
+    if (addModal || !checkoutOpen) return;
+    addOpenerRef.current?.focus();
+    addOpenerRef.current = null;
+  }, [addModal, checkoutOpen]);
+
   function openAdd(p: Product) {
+    addOpenerRef.current = checkoutOpen ? document.activeElement as HTMLElement | null : null;
     const defaultUnit = getDefaultSaleUnit(p, boutique);
     const lastPrice = getLastSalePrice(p.id, invoices, defaultUnit, boutique.salePriceHints);
     setAddModal(p);
@@ -523,7 +561,7 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
       {posTab==="produits" && <>
         <div className="relative">
           <Search size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground"/>
-          <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Chercher un produit…" className={searchInputCls+" pl-10"}/>
+          <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Chercher un produit…" ref={searchRef} onKeyDown={onSearchKeys} className={searchInputCls+" pl-10"}/>
         </div>
         {/* Category filter + sort */}
         <div className="flex items-center gap-2">
@@ -554,14 +592,14 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
         </div>
 
         {posViewMode === "list" ? (
-          <div className="space-y-2">
+          <div className="space-y-2" onKeyDown={e=>handleGridKeys(e, ()=>searchRef.current?.focus())}>
             {filtered.map(p => {
               const inCart = cart.find(i => i.productId === p.id);
               const stock = productQty(p.id, entries);
               const isNegative = stock < 0;
               return (
                 <div key={p.id} className="relative">
-                <button onClick={() => openAdd(p)}
+                <button data-product onClick={() => openAdd(p)}
                   className="w-full bg-card rounded-2xl border text-left flex items-center gap-3 p-3 transition-transform active:scale-[0.98]"
                   style={{ borderColor: inCart ? POS_COLOR+"66" : isNegative ? "#fecaca" : "var(--border)" }}>
                   <div className="w-14 h-14 rounded-xl overflow-hidden flex-shrink-0 relative">
@@ -590,14 +628,14 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
             })}
           </div>
         ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3" onKeyDown={e=>handleGridKeys(e, ()=>searchRef.current?.focus())}>
           {filtered.map(p => {
             const inCart = cart.find(i => i.productId === p.id);
             const stock = productQty(p.id, entries);
             const isNegative = stock < 0;
             return (
               <div key={p.id} className="relative">
-              <button onClick={() => openAdd(p)}
+              <button data-product onClick={() => openAdd(p)}
                 className="w-full bg-card rounded-2xl overflow-hidden border text-left relative transition-transform active:scale-95"
                 style={{ borderColor: inCart ? POS_COLOR+"66" : isNegative ? "#fecaca" : "var(--border)" }}>
                 <div className="w-full h-36 relative overflow-hidden">
@@ -720,7 +758,7 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
 
       {/* Checkout modal */}
       {checkoutOpen && (
-        <Modal title={editingInvoice ? `Modifier ${editingInvoice.id}` : "Nouvelle commande"} color={POS_COLOR} onClose={resetCheckout}>
+        <Modal title={editingInvoice ? `Modifier ${editingInvoice.id}` : "Nouvelle commande"} color={POS_COLOR} onClose={resetCheckout} keyboard>
           {!done ? (<>
             <div className="space-y-2">
               {cart.map((item, lineIndex) => {
@@ -768,13 +806,13 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
             {/* Inline product selector (add article to order) */}
             <div className="rounded-2xl border-2 border-dashed overflow-hidden" style={{ borderColor:POS_COLOR+"44" }}>
               <p className="text-xs font-black tracking-wider px-3 py-2" style={{ color:POS_COLOR }}>+ AJOUTER UN ARTICLE</p>
-              <div className="grid grid-cols-2 gap-2 px-3 pb-3" style={{ maxHeight:"200px", overflowY:"auto", scrollbarWidth:"none" }}>
+              <div className="grid grid-cols-2 gap-2 px-3 pb-3" onKeyDown={e=>handleGridKeys(e)} style={{ maxHeight:"200px", overflowY:"auto", scrollbarWidth:"none" }}>
                 {products.map(p=>{
                   const matchingLines=cart.filter(i=>i.productId===p.id);
                   const inCart=matchingLines[0];
                   const totalInCart=matchingLines.reduce((sum,line)=>sum+lineDispQty(line),0);
                   return (
-                    <button key={p.id} onClick={()=>openAdd(p)} className="flex items-center gap-2 rounded-xl p-2 text-left transition-colors active:scale-95"
+                    <button key={p.id} data-product onClick={()=>openAdd(p)} className="flex items-center gap-2 rounded-xl p-2 text-left transition-colors active:scale-95"
                       style={{ background:inCart?POS_COLOR+"15":"#EEE9D8", border:inCart?`2px solid ${POS_COLOR}44`:"2px solid transparent" }}>
                       <img src={imgSrc(p.img,60,60)} alt={p.nom} className="w-10 h-10 rounded-lg object-cover flex-shrink-0"/>
                       <div className="flex-1 min-w-0">
@@ -796,12 +834,12 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
               <span className="text-xs text-muted-foreground">Opérateur : <span className="font-semibold text-foreground">{currentUser.nom}</span></span>
             </div>
             <Field label="NOM DU CLIENT (optionnel)" color={POS_COLOR}>
-              <input value={clientNom} onChange={e=>{setClientNom(e.target.value);setSelectedClientId(undefined);}} placeholder="Client comptoir" className={inputCls} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();(e.currentTarget.closest("div")?.nextElementSibling?.querySelector("input") as HTMLInputElement|null)?.focus();}}}/>
+              <input value={clientNom} onChange={e=>{setClientNom(e.target.value);setSelectedClientId(undefined);}} placeholder="Client comptoir" className={inputCls} autoFocus={selectedClientId==null&&hasKeyboard()}/>
             </Field>
             <Field label="TÉLÉPHONE (optionnel)" color={POS_COLOR}>
-              <input value={clientTel} onChange={e=>{ const v=e.target.value; setClientTel(v.startsWith("+221 ")?v:"+221 "); setSelectedClientId(undefined); }} placeholder="+221 77 000 0000" className={inputCls} onKeyDown={e=>e.key==="Enter"&&checkout()}/>
+              <input value={clientTel} onChange={e=>{ const v=e.target.value; setClientTel(v.startsWith("+221 ")?v:"+221 "); setSelectedClientId(undefined); }} placeholder="+221 77 000 0000" className={inputCls} onKeyDown={e=>{if(e.key==="Enter"&&!e.repeat){e.preventDefault();void checkout();}}}/>
             </Field>
-            <button disabled={submittingOrder || cart.length===0} onClick={checkout} className="w-full py-4 rounded-2xl font-black text-base flex items-center justify-center gap-2 active:scale-95 disabled:opacity-60" style={{ background:POS_COLOR, color:"#fff", fontFamily:"'Nunito', sans-serif" }}>
+            <button data-main autoFocus={selectedClientId!=null&&hasKeyboard()} disabled={submittingOrder || cart.length===0} onClick={checkout} className="w-full py-4 rounded-2xl font-black text-base flex items-center justify-center gap-2 active:scale-95 disabled:opacity-60" style={{ background:POS_COLOR, color:"#fff", fontFamily:"'Nunito', sans-serif" }}>
               <ClipboardList size={18}/> {submittingOrder ? "Enregistrement…" : editingInvoice ? "Enregistrer les modifications" : "Enregistrer la commande"}
             </button>
           </>) : (<>
@@ -831,7 +869,7 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
                 <ClipboardList size={15}/> Commandes
               </button>
             </div>
-            <button onClick={resetCheckout}
+            <button data-main autoFocus={hasKeyboard()} onClick={resetCheckout}
               className="w-full py-4 rounded-2xl font-black text-base flex items-center justify-center gap-2 active:scale-95"
               style={{ background:POS_COLOR, color:"#fff", fontFamily:"'Nunito', sans-serif" }}>
               + Nouvelle commande
@@ -856,7 +894,7 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
 
       {/* Vente express modal */}
       {expressModal && (
-        <Modal title={`${canEncaissVente ? "Vente express" : "Commande express"} — ${expressModal.nom}`} color={POS_COLOR} onClose={() => { if (!expBusy) setExpressModal(null); }}>
+        <Modal title={`${canEncaissVente ? "Vente express" : "Commande express"} — ${expressModal.nom}`} color={POS_COLOR} onClose={() => { if (!expBusy) setExpressModal(null); }} keyboard onEscape={() => { if (!expBusy) setExpressModal(null); }}>
           {expDone ? (
             <div className="flex flex-col items-center gap-3 py-6 rounded-2xl" style={{ background:SEM.success.bg }}>
               <CheckCircle size={40} style={{ color:SEM.success.accent }}/>
@@ -886,9 +924,9 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
             </div>}
             {getSellOptions(expressModal).length > 1 && (
               <Field label="VENDRE PAR" color={POS_COLOR}>
-                <div className="flex gap-2">
+                <div role="radiogroup" aria-label="Unité de vente" className="flex gap-2">
                   {getSellOptions(expressModal).map(u => (
-                    <button key={u} onClick={() => { setExpSellUnit(u); setExpQty(""); const last = getLastSalePrice(expressModal.id, invoices, u); setExpPrice(last != null ? String(last) : ""); }} className="flex-1 py-3 rounded-xl text-sm font-bold"
+                    <button key={u} {...radioProps(expSellUnit===u)} onClick={() => { setExpSellUnit(u); setExpQty(""); const last = getLastSalePrice(expressModal.id, invoices, u); setExpPrice(last != null ? String(last) : ""); }} className="flex-1 py-3 rounded-xl text-sm font-bold"
                       style={{ background: expSellUnit === u ? POS_COLOR : POS_COLOR+"22", color: expSellUnit === u ? "#fff" : POS_COLOR }}>{u}</button>
                   ))}
                 </div>
@@ -908,9 +946,9 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
             </div>
             {canEncaissVente ? (
               <Field label={expUseClientAdvance ? "MODE POUR LE COMPLÉMENT ÉVENTUEL" : "MODE DE PAIEMENT"} color={POS_COLOR}>
-                <div className="grid grid-cols-2 gap-2">
+                <div role="radiogroup" aria-label="Mode de paiement" className="grid grid-cols-2 gap-2">
                   {PAYMENT_METHODS.map(m => (
-                    <button key={m} onClick={()=>setExpMethod(m)} className="py-2.5 rounded-xl text-xs font-bold" style={{ background: expMethod===m?POS_COLOR:"#EEE9D8", color: expMethod===m?"#fff":"#6b7280" }}>{PM_ICON[m]} {m}</button>
+                    <button key={m} {...radioProps(expMethod===m)} onClick={()=>setExpMethod(m)} className="py-2.5 rounded-xl text-xs font-bold" style={{ background: expMethod===m?POS_COLOR:"#EEE9D8", color: expMethod===m?"#fff":"#6b7280" }}>{PM_ICON[m]} {m}</button>
                   ))}
                 </div>
               </Field>
@@ -925,7 +963,7 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
                 <span className="text-xl font-black" style={{ color:POS_COLOR, fontFamily:"'Nunito', sans-serif" }}>{fmt(Number(expQty)*Number(expPrice))}</span>
               </div>
             )}
-            <button disabled={expBusy || !Number(expQty) || !Number(expPrice)} onClick={()=>confirmExpress()} className="w-full py-4 rounded-2xl font-black text-base flex items-center justify-center gap-2 active:scale-95 disabled:opacity-60" style={{ background:POS_COLOR, color:"#fff", fontFamily:"'Nunito', sans-serif" }}>
+            <button data-main disabled={expBusy || !Number(expQty) || !Number(expPrice)} onClick={()=>confirmExpress()} className="w-full py-4 rounded-2xl font-black text-base flex items-center justify-center gap-2 active:scale-95 disabled:opacity-60" style={{ background:POS_COLOR, color:"#fff", fontFamily:"'Nunito', sans-serif" }}>
               <Zap size={18}/> {expBusy ? "En cours…" : canEncaissVente ? "Vendre & imprimer" : "Valider la commande"}
             </button>
           </>)}
@@ -933,7 +971,7 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
       )}
       {/* Quick-add modal — must be LAST so it renders above checkout modal */}
       {addModal && (
-        <Modal title={addModal.nom} color={POS_COLOR} onClose={() => setAddModal(null)}>
+        <Modal title={addModal.nom} color={POS_COLOR} onClose={() => setAddModal(null)} keyboard onEscape={() => setAddModal(null)}>
           <div className="flex gap-4 items-center">
             <img src={imgSrc(addModal.img,160,160)} alt={addModal.nom} className="w-24 h-24 rounded-2xl object-cover flex-shrink-0"/>
             <div>
@@ -945,9 +983,9 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
           </div>
           {getSellOptions(addModal).length > 1 && (
             <Field label="VENDRE PAR" color={POS_COLOR}>
-              <div className="flex gap-2">
+              <div role="radiogroup" aria-label="Unité de vente" className="flex gap-2">
                 {getSellOptions(addModal).map(u => (
-                  <button key={u} onClick={() => { setAddSellUnit(u); setAddQty(""); const last = getLastSalePrice(addModal.id, invoices, u); setAddPrice(last != null ? String(last) : ""); }} className="flex-1 py-3 rounded-xl text-sm font-bold"
+                  <button key={u} {...radioProps(addSellUnit===u)} onClick={() => { setAddSellUnit(u); setAddQty(""); const last = getLastSalePrice(addModal.id, invoices, u); setAddPrice(last != null ? String(last) : ""); }} className="flex-1 py-3 rounded-xl text-sm font-bold"
                     style={{ background: addSellUnit === u ? POS_COLOR : POS_COLOR+"22", color: addSellUnit === u ? "#fff" : POS_COLOR }}>
                     {getSaleUnitLabel(addModal, boutique, u)}
                   </button>
@@ -959,12 +997,12 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
             <Field label={`QUANTITÉ (${addSellUnit})`} color={POS_COLOR}>
               <div className="flex items-center gap-2">
                 <button onClick={()=>setAddQty(q=>String(Math.max(1,Number(q)-1)))} className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background:POS_COLOR+"22" }}><Minus size={14} style={{ color:POS_COLOR }}/></button>
-                <input value={addQty} onChange={e=>setAddQty(e.target.value)} onKeyDown={e=>e.key==="Enter"&&Number(addQty)>0&&Number(addPrice)>0&&confirmAdd()} type="number" className={inputCls+" text-center font-black"} autoFocus/>
+                <input value={addQty} onChange={e=>setAddQty(e.target.value)} onKeyDown={confirmAddOnEnter} type="number" className={inputCls+" text-center font-black"} autoFocus/>
                 <button onClick={()=>setAddQty(q=>String(Number(q)+1))} className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background:POS_COLOR+"22" }}><Plus size={14} style={{ color:POS_COLOR }}/></button>
               </div>
             </Field>
             <Field label={`PRIX / ${addSellUnit.toUpperCase()}`} color={POS_COLOR}>
-              <input value={addPrice} onChange={e=>setAddPrice(e.target.value)} onKeyDown={e=>e.key==="Enter"&&Number(addQty)>0&&Number(addPrice)>0&&confirmAdd()} type="number" placeholder="0 F" className={inputCls+" text-center font-black"}/>
+              <input value={addPrice} onChange={e=>setAddPrice(e.target.value)} onKeyDown={confirmAddOnEnter} type="number" placeholder="0 F" className={inputCls+" text-center font-black"}/>
             </Field>
           </div>
           {Number(addQty) > 0 && sellConversion(Number(addQty), addSellUnit, addModal) && (
@@ -981,7 +1019,7 @@ export function POSView({ boutique, allBoutiques, currentUser, canEncaissVente =
               <span className="text-xl font-black" style={{ color:POS_COLOR, fontFamily:"'Nunito', sans-serif" }}>{fmt(Number(addQty)*Number(addPrice))}</span>
             </div>
           )}
-          <SubmitBtn color={POS_COLOR} label="Ajouter au panier" onClick={confirmAdd} disabled={!addQty||!addPrice||Number(addQty)<=0||Number(addPrice)<=0}/>
+          <SubmitBtn color={POS_COLOR} main label="Ajouter au panier" onClick={confirmAdd} disabled={!addQty||!addPrice||Number(addQty)<=0||Number(addPrice)<=0}/>
         </Modal>
       )}
 
