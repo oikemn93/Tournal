@@ -1,3 +1,4 @@
+import { profileLabel, rightsOnly } from "../app/permissions";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { armOfflinePin, clearOfflinePin, isOfflineAvailabilityError, verifyOfflinePin } from "./offlinePin";
 
@@ -448,7 +449,6 @@ async function loadBoutiqueUserScope(boutiqueId: string): Promise<BoutiqueUserSc
 /** Loads only the active boutique's staff for the boutique administration UI. */
 export async function loadBoutiquePlatformUsers<T>(boutiqueId: string): Promise<T> {
   const { users, assignments } = await loadBoutiqueUserScope(boutiqueId);
-  const toRole = (role: string) => role === "owner" ? "Propriétaire" : role === "manager" ? "Manager" : "Vendeur";
   return users.map((user) => ({
     id: user.id,
     phone: user.phone,
@@ -464,8 +464,8 @@ export async function loadBoutiquePlatformUsers<T>(boutiqueId: string): Promise<
     mustChangePassword: user.must_change_password === true,
     assignments: assignments.filter((assignment) => assignment.user_id === user.id).map((assignment) => ({
       boutiqueId: assignment.boutique_id,
-      role: toRole(assignment.role),
-      droits: assignment.droits ?? {},
+      role: profileLabel(assignment.role, assignment.droits),
+      droits: rightsOnly(assignment.droits),
     })),
   })) as T;
 }
@@ -752,7 +752,7 @@ export async function assignUserToBoutique(
   boutiqueId: string,
   userId: string,
   role: "owner" | "manager" | "employee",
-  droits: Record<string, boolean>,
+  droits: Record<string, boolean | string>,
 ) {
   return dataRequest<{ ok: true }>("rpc/update_boutique_assignment_permissions", {
     method: "POST",
@@ -765,7 +765,7 @@ export async function unassignUserFromBoutique(boutiqueId: string, userId: strin
 }
 
 /** Owner/SuperAdmin-scoped assignment upsert through the canonical permission RPC. */
-export async function upsertAssignmentDirect(boutiqueId: string, userId: string, role: string, droits: Record<string, boolean>) {
+export async function upsertAssignmentDirect(boutiqueId: string, userId: string, role: string, droits: Record<string, boolean | string>) {
   return dataRequest<{ ok: true }>("rpc/update_boutique_assignment_permissions", {
     method: "POST",
     body: JSON.stringify({ p_boutique_id:boutiqueId, p_user_id:userId, p_role:role, p_droits:droits }),
@@ -793,7 +793,6 @@ export async function getAuthBootstrap() {
   ]);
   const row = users[0];
   if (!row) return null;
-  const toRole = (role: string) => role === "owner" ? "Propriétaire" : role === "manager" ? "Manager" : "Vendeur";
   return {
     user: {
       id: row.id,
@@ -809,7 +808,7 @@ export async function getAuthBootstrap() {
       groupeId: row.group_id ?? undefined,
       isCompteMere: row.is_compte_mere ?? undefined,
       mustChangePassword: row.must_change_password === true,
-      assignments: assignments.map((a) => ({ boutiqueId:a.boutique_id, role:toRole(a.role), droits:a.droits ?? {} })),
+      assignments: assignments.map((a) => ({ boutiqueId:a.boutique_id, role:profileLabel(a.role, a.droits), droits:rightsOnly(a.droits) })),
     },
     boutiques: boutiques.map((b) => ({
       id:b.id,
@@ -1388,7 +1387,6 @@ export async function loadPlatformUsers<T>(): Promise<T> {
       dataRequest<Array<any>>("platform_users?select=id,phone,nom,initials,color,is_super_admin,is_suspended,suspension_reason,suspended_at,group_id,is_compte_mere,must_change_password"),
       dataRequest<Array<any>>("boutique_assignments?select=boutique_id,user_id,role,droits"),
     ]);
-    const toRole = (role: string) => role === "owner" ? "Propriétaire" : role === "manager" ? "Manager" : "Vendeur";
   return users.map((user) => ({
       id: user.id,
       phone: user.phone,
@@ -1404,8 +1402,8 @@ export async function loadPlatformUsers<T>(): Promise<T> {
       mustChangePassword: user.must_change_password === true,
       assignments: assignments.filter((a) => a.user_id === user.id).map((a) => ({
         boutiqueId: a.boutique_id,
-        role: toRole(a.role),
-        droits: a.droits ?? {},
+        role: profileLabel(a.role, a.droits),
+        droits: rightsOnly(a.droits),
       })),
   })) as T;
 }

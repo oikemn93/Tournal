@@ -161,9 +161,9 @@ Deno.serve(async (req) => {
         if (!phoneConflict) return json({error:puErr.message},400);
         const { data:existing }=await admin.from("platform_users").select("id,phone").eq("phone",phone).maybeSingle();
         if (!existing) return json({error:puErr.message},400);
-        await admin.from("platform_users").update({nom:fullName,initials:initialsOf(fullName),color,is_super_admin:false}).eq("id",existing.id);
+        // Never rename, downgrade or disclose the account that already owns this number.
         if (existing.id!==uid) await admin.auth.admin.deleteUser(uid);
-        return json({userId:existing.id,nom:fullName,initials:initialsOf(fullName),color,phone,requestId});
+        return json({error:"Ce numéro appartient déjà à un compte Tournal. Contactez le support pour le rattacher."},409);
       }
       return json({userId:uid,nom:fullName,initials:initialsOf(fullName),color,phone,requestId});
     }
@@ -175,10 +175,11 @@ Deno.serve(async (req) => {
       if (target.is_super_admin) return json({error:"Réinitialisez le mot de passe d’un superadmin depuis son propre compte"},403);
       if (!isSuperAdmin) {
         const { data:assignments }=await admin.from("boutique_assignments").select("boutique_id,role").eq("user_id",userId);
+        // Attaching an account to one's own shop must never be enough to take it
+        // over: every access it holds has to belong to a shop the caller owns.
         const checks=await Promise.all((assignments ?? [])
-          .filter(a=>a.role!=="owner")
-          .map(a=>isOwnerOf(a.boutique_id)));
-        if (!checks.some(Boolean)) return json({error:"Accès refusé"},403);
+          .map(a=>a.role==="owner" ? false : isOwnerOf(a.boutique_id)));
+        if (!checks.length || !checks.every(Boolean)) return json({error:"Ce compte a aussi accès à une autre boutique. Demandez la réinitialisation au support Tournal."},403);
       }
       const { error }=await admin.auth.admin.updateUserById(userId,{password});
       if (error) return json({error:error.message},400);
