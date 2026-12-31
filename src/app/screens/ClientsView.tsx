@@ -9,6 +9,7 @@ import { getSiblings } from "../utils/inventory";
 import { Modal } from "../components/Modal";
 import { Field } from "../components/Field";
 import { SubmitBtn } from "../components/SubmitBtn";
+import { hasKeyboard, radioProps } from "../utils/formKeys";
 import { applyClientAdvanceFifo, applyClientAdvanceToInvoice, cancelPendingInvoice, createClient, createInvoiceShare, createPaymentReceiptShare, deleteClientIfUnused, recordClientPayment, refundClientAdvance, returnSale, updateClientContact, updateClientPaymentTerms, updateClientProfile, WHOLESALE_MARKER } from "../../lib/api";
 import { PhoneField } from "../components/PhoneField";
 import { formatPreciseDateTime, invoicePaidAmount, invoiceRemainingAmount as baseInvoiceRemainingAmount, roundMoney } from "../utils/payments";
@@ -812,24 +813,24 @@ export function ClientsView({ boutique, allBoutiques, platformUsers, currentUser
           <Field label="MOYEN DE REMBOURSEMENT"><div className="grid grid-cols-2 gap-2">{PAYMENT_METHODS.map(method=><button key={method} type="button" onClick={()=>setRefundCreditMethod(method)} className="rounded-xl px-3 py-3 text-sm font-bold" style={{background:refundCreditMethod===method?(PM_COLOR[method]??"#6b7280")+"18":"#f9fafb",color:refundCreditMethod===method?(PM_COLOR[method]??"#374151"):"#6b7280",border:refundCreditMethod===method?`2px solid ${(PM_COLOR[method]??"#6b7280")}55`:"2px solid transparent"}}>{PM_ICON[method]} {method}</button>)}</div></Field>
           {refundCreditDone?<div className="rounded-xl bg-green-50 p-4 text-center text-sm font-black text-green-700">Avoir remboursé ✓</div>:canDisburse?<SubmitBtn color={SEM.danger.accent} label={refundingCredit?"Remboursement…":"Confirmer le remboursement"} onClick={()=>void submitCreditRefund()} disabled={refundingCredit||(Number(refundCreditAmount)||0)<=0||(Number(refundCreditAmount)||0)>totalAvoir+0.01}/>:<div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">Droit de décaissement requis pour rembourser cet avoir.</div>} 
         </Modal>}
-        {paymentModal&&<Modal title="Versement client" color={SEM.success.accent} onClose={()=>{if(!submittingPayment)setPaymentModal(false);}}>
+        {paymentModal&&<Modal title="Versement client" color={SEM.success.accent} onClose={()=>{if(!submittingPayment)setPaymentModal(false);}} keyboard>
           <div className="rounded-2xl p-3" style={{background:SEM.success.bg}}>
             <p className="text-xs text-muted-foreground">Solde global dû</p>
             <p className="text-2xl font-black" style={{color:SEM.success.accent}}>{fmt(totalImpayé)}</p>
             <p className="text-xs text-muted-foreground mt-1">Le versement règle d'abord les factures les plus anciennes. Tout dépassement est automatiquement enregistré comme avoir client.</p>
           </div>
           <Field label="MONTANT">
-            <input value={paymentAmount} onChange={e=>setPaymentAmount(e.target.value)} type="number" min="0" className={inputCls}/>
+            <input value={paymentAmount} onChange={e=>setPaymentAmount(e.target.value)} type="number" min="0" className={inputCls} autoFocus={hasKeyboard()}/>
           </Field>
           <Field label="MODE DE PAIEMENT">
-            <div className="grid grid-cols-2 gap-2">
-              {PAYMENT_METHODS.map(method=><button key={method} onClick={()=>setPaymentMethod(method)} className="py-2.5 rounded-xl text-xs font-bold" style={{background:paymentMethod===method?CC:"#EEE9D8",color:paymentMethod===method?"#fff":"#6b7280"}}>{PM_ICON[method]} {method}</button>)}
-              {totalAvoir>0&&<button type="button" onClick={()=>{setPaymentMethod("Avoir client");setPaymentAmount(String(Math.min(totalAvoir,totalImpayé)));}} className="py-2.5 rounded-xl text-xs font-bold" style={{background:paymentMethod==="Avoir client"?SEM.success.accent:SEM.success.bg,color:paymentMethod==="Avoir client"?"#fff":SEM.success.accent}}>🎟️ Avoir client · {fmt(totalAvoir)}</button>}
+            <div role="radiogroup" aria-label="Mode de paiement" className="grid grid-cols-2 gap-2">
+              {PAYMENT_METHODS.map(method=><button key={method} {...radioProps(paymentMethod===method)} onClick={()=>setPaymentMethod(method)} className="py-2.5 rounded-xl text-xs font-bold" style={{background:paymentMethod===method?CC:"#EEE9D8",color:paymentMethod===method?"#fff":"#6b7280"}}>{PM_ICON[method]} {method}</button>)}
+              {totalAvoir>0&&<button {...radioProps(paymentMethod==="Avoir client")} onClick={()=>{setPaymentMethod("Avoir client");setPaymentAmount(String(Math.min(totalAvoir,totalImpayé)));}} className="py-2.5 rounded-xl text-xs font-bold" style={{background:paymentMethod==="Avoir client"?SEM.success.accent:SEM.success.bg,color:paymentMethod==="Avoir client"?"#fff":SEM.success.accent}}>🎟️ Avoir client · {fmt(totalAvoir)}</button>}
             </div>
             {paymentMethod==="Avoir client"&&<p className="mt-2 rounded-xl px-3 py-2 text-xs font-semibold" style={{background:SEM.success.bg,color:SEM.success.accent}}>Cet avoir a déjà été encaissé auparavant. Son utilisation règle les factures les plus anciennes sans créer une nouvelle entrée de caisse. Maximum utilisable : {fmt(Math.min(totalAvoir,totalImpayé))}.</p>}
           </Field>
           {paymentMethod!=="Avoir client"&&<Field label="DATE DU PAIEMENT"><input type="date" value={paymentDate} onChange={e=>setPaymentDate(e.target.value)} className={inputCls}/></Field>}
-          {paymentDone ? <div className="rounded-2xl p-4 text-center" style={{background:SEM.success.bg,color:SEM.success.accent}}><div className="flex items-center justify-center gap-2 font-black"><CheckCircle size={20}/> Versement enregistré</div>{paymentSummary&&<p className="mt-1 text-xs font-semibold">{paymentSummary.applied>0&&`${fmt(paymentSummary.applied)} réglé`}{paymentSummary.applied>0&&paymentSummary.advance>0&&" · "}{paymentSummary.advance>0&&`${fmt(paymentSummary.advance)} ajouté à l'avoir`}</p>}</div> : <SubmitBtn color={SEM.success.accent} label={submittingPayment?"Enregistrement…":`Enregistrer ${fmt(Number(paymentAmount)||0)}`} onClick={submitClientPayment} disabled={submittingPayment||!Number(paymentAmount)}/>}
+          {paymentDone ? <div className="rounded-2xl p-4 text-center" style={{background:SEM.success.bg,color:SEM.success.accent}}><div className="flex items-center justify-center gap-2 font-black"><CheckCircle size={20}/> Versement enregistré</div>{paymentSummary&&<p className="mt-1 text-xs font-semibold">{paymentSummary.applied>0&&`${fmt(paymentSummary.applied)} réglé`}{paymentSummary.applied>0&&paymentSummary.advance>0&&" · "}{paymentSummary.advance>0&&`${fmt(paymentSummary.advance)} ajouté à l'avoir`}</p>}</div> : <SubmitBtn main color={SEM.success.accent} label={submittingPayment?"Enregistrement…":`Enregistrer ${fmt(Number(paymentAmount)||0)}`} onClick={submitClientPayment} disabled={submittingPayment||!Number(paymentAmount)}/>}
         </Modal>}
         {termsModalClient&&<Modal title="Délai de paiement client" color={CC} onClose={()=>!savingTerms&&setTermsModalClient(null)}>
           <p className="mb-3 text-xs text-muted-foreground">Laissez vide pour reprendre le délai par défaut de la boutique ({defaultPaymentTermsDays} jours). Ce réglage s’applique aux prochaines factures B2B ou grossistes.</p>

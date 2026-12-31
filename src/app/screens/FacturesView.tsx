@@ -9,6 +9,7 @@ import { buildReceiptHtml, openInvoicePDF, buildInvoiceMessage, generateInvoiceP
 import { Modal } from "../components/Modal";
 import { Field } from "../components/Field";
 import { SubmitBtn } from "../components/SubmitBtn";
+import { radioProps } from "../utils/formKeys";
 import { formatPreciseDateTime, invoicePaidAmount, invoiceRemainingAmount as baseInvoiceRemainingAmount, invoicePaymentEvents, moneyExceeds, roundMoney } from "../utils/payments";
 import { getDefaultSaleUnit, getLastSalePrice, getSaleUnitOptions, getSaleUnitLabel, toBaseSaleQty } from "../utils/sales";
 
@@ -1243,7 +1244,7 @@ export function FacturesView({ boutique, allBoutiques, platformUsers, currentUse
 
       {/* Quick encaissement modal — multi-mode */}
       {canCollectPayment && encaissInv && (
-        <Modal title={`Encaisser · ${encaissInv.id}`} color={SEM.success.accent} onClose={()=>{setEncaissInv(null);setEncaissSplit([{method:"Espèces",amount:0}]);setEncaissDone(false);}}>
+        <Modal title={`Encaisser · ${encaissInv.id}`} color={SEM.success.accent} onClose={()=>{setEncaissInv(null);setEncaissSplit([{method:"Espèces",amount:0}]);setEncaissDone(false);}} keyboard>
           {/* Invoice detail */}
           <div className="bg-muted rounded-2xl p-4">
             <p className="font-bold text-sm">{encaissInv.client}</p>
@@ -1306,11 +1307,11 @@ export function FacturesView({ boutique, allBoutiques, platformUsers, currentUse
             {encaissSplit.map((entry, idx) => (
               <div key={idx} className="space-y-1.5">
                 {/* Mode chips — horizontal row, always visible */}
-                <div className="flex gap-1.5 flex-wrap">
+                <div role="radiogroup" aria-label="Mode de paiement" className="flex gap-1.5 flex-wrap">
                   {paymentMethodsForInvoice(encaissInv).map(m => {
                     const active = entry.method === m;
                     return (
-                      <button key={m} type="button"
+                      <button key={m} {...radioProps(active)}
                         onClick={()=>setEncaissSplit(prev=>prev.map((e,i)=>{
                           if (i !== idx) return e;
                           const otherTotal = prev.reduce((sum, current, currentIndex)=>currentIndex===idx?sum:sum+current.amount, 0);
@@ -1394,7 +1395,7 @@ export function FacturesView({ boutique, allBoutiques, platformUsers, currentUse
               })()}
             </div>
           ) : (
-            <SubmitBtn color={boutique.color} label={submittingPayment ? "Encaissement…" : "Confirmer l'encaissement"} onClick={submitEncaiss}
+            <SubmitBtn main color={boutique.color} label={submittingPayment ? "Encaissement…" : "Confirmer l'encaissement"} onClick={submitEncaiss}
               disabled={submittingPayment || encaissSplit.reduce((s,e)=>s+e.amount,0)<=0 || ((encaissInv.origin ?? "pos") === "pos" && Math.abs(roundMoney(encaissSplit.reduce((s,e)=>s+e.amount,0)) - invoiceRemainingAmount(encaissInv)) > 0.01)}/>
           )}
         </Modal>
